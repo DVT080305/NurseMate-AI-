@@ -167,4 +167,22 @@ describe("Gemini SDK và phân loại phản hồi", () => {
     expect(JSON.stringify(metadata)).not.toContain("private-key");
     expect(metadata.httpStatus).toBeUndefined();
   });
+  it("tự động chuyển sang model dự phòng khi model chính báo 503 hoặc timeout", async () => {
+    sdk.generateContent
+      .mockRejectedValueOnce({ status: 503, message: "high demand" })
+      .mockResolvedValueOnce({
+        candidates: [
+          { finishReason: "STOP", content: { parts: [{ text: content }] } },
+        ],
+      });
+    await expect(
+      generateAnswer("procedures", [], "Câu hỏi kiểm thử", null),
+    ).resolves.toBe("Tôi có thể giúp bạn ôn tập.");
+    expect(sdk.generateContent).toHaveBeenCalledTimes(2);
+    expect(sdk.generateContent.mock.calls[0][0].model).toBe("gemini-3.6-flash");
+    expect(sdk.generateContent.mock.calls[1][0].model).toBe("gemini-2.5-flash");
+    expect(sdk.generateContent.mock.calls[1][0].config.thinkingConfig).toEqual({
+      thinkingBudget: 0,
+    });
+  });
 });

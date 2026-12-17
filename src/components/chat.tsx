@@ -53,6 +53,7 @@ export function Chat({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState("");
+  const [streamingText, setStreamingText] = useState("");
   const [hasMore, setHasMore] = useState(initialHasMore);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [activeVideo, setActiveVideo] = useState<RecommendedVideo | null>(null);
@@ -72,7 +73,7 @@ export function Chat({
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [lastId, pending]);
+  }, [lastId, pending, streamingText]);
 
   useEffect(() => {
     if (!activeVideo) return;
@@ -108,6 +109,8 @@ export function Chat({
     setBusy(true);
     setError("");
     setPending(content);
+    setStreamingText("");
+    const wasNewConversation = !conversationId;
     try {
       let id = conversationId;
       if (!id) {
@@ -130,30 +133,107 @@ export function Chat({
       retryRef.current = { id: requestId, content, conversationId: id };
       const res = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream, application/json",
+        },
         body: JSON.stringify({ conversationId: id, requestId, content }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        if (
-          [400, 401, 403, 404, 429].includes(res.status) ||
-          data.code === "REQUEST_CONFLICT"
-        )
-          retryRef.current = null;
-        throw new Error(data.error);
+
+      const contentType = res.headers.get("content-type") ?? "";
+      let committedMessages: Message[] | null = null;
+
+      if (res.ok && contentType.includes("text/event-stream") && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+        let streamError: { message: string; status?: number } | null = null;
+
+        const processFrame = (frame: string) => {
+          const lines = frame.split(/\r?\n/);
+          let eventName = "message";
+          const dataLines: string[] = [];
+          for (const line of lines) {
+            if (line.startsWith("event:")) {
+              eventName = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+              dataLines.push(line.slice(5).trim());
+            }
+          }
+          if (!dataLines.length) return;
+          const payload = JSON.parse(dataLines.join("\n"));
+          if (eventName === "delta" && typeof payload.text === "string") {
+            setStreamingText((prev) => prev + payload.text);
+          } else if (eventName === "done" && Array.isArray(payload.messages)) {
+            committedMessages = payload.messages as Message[];
+          } else if (eventName === "error") {
+            streamError = {
+              message:
+                payload.error ||
+                "Chưa nhận được câu trả lời hợp lệ từ Gemini. Bạn có thể thử lại.",
+              status: payload.status,
+            };
+          }
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split(/\r?\n\r?\n/);
+          buffer = frames.pop() ?? "";
+          for (const frame of frames) {
+            if (frame.trim()) processFrame(frame);
+          }
+        }
+        if (buffer.trim()) {
+          processFrame(buffer);
+        }
+
+        if (streamError) {
+          const errObj = streamError as { message: string; status?: number };
+          if (
+            errObj.status &&
+            [400, 401, 403, 404, 429].includes(errObj.status)
+          ) {
+            retryRef.current = null;
+          }
+          throw new Error(errObj.message);
+        }
+        if (!committedMessages) {
+          throw new Error(
+            "Kết nối bị gián đoạn trước khi hoàn tất câu trả lời. Bạn hãy nhấn gửi lại.",
+          );
+        }
+      } else {
+        const data = await res.json();
+        if (!res.ok) {
+          if (
+            [400, 401, 403, 404, 429].includes(res.status) ||
+            data.code === "REQUEST_CONFLICT"
+          )
+            retryRef.current = null;
+          throw new Error(data.error);
+        }
+        committedMessages = data.messages as Message[];
       }
+
       setMessages((previous) => {
         const ids = new Set(previous.map((m) => m.id));
         return [
           ...previous,
-          ...(data.messages as Message[]).filter((m) => !ids.has(m.id)),
+          ...committedMessages!.filter((m) => !ids.has(m.id)),
         ];
       });
       setInput("");
+      setStreamingText("");
       retryRef.current = null;
-      if (!conversation) router.replace(`/chat/${id}`);
-      router.refresh();
+      if (wasNewConversation && !conversation) {
+        router.replace(`/chat/${id}`);
+        router.refresh();
+      }
     } catch (err) {
+      setStreamingText("");
       setError(
         err instanceof Error
           ? err.message
@@ -162,6 +242,7 @@ export function Chat({
     } finally {
       setBusy(false);
       setPending("");
+      setStreamingText("");
       inFlight.current = false;
     }
   }
@@ -383,14 +464,37 @@ export function Chat({
                       <p>{pending}</p>
                     </div>
                   </article>
-                  <div role="status" className="thinking">
-                    <span className="typing-dots" aria-hidden="true">
-                      <span />
-                      <span />
-                      <span />
-                    </span>
-                    NurseMate đang chuẩn bị câu trả lời…
-                  </div>
+                  {streamingText ? (
+                    <article
+                      className="message message-assistant message-streaming"
+                      aria-live="polite"
+                    >
+                      <span className="message-avatar">AI</span>
+                      <div className="message-body">
+                        <span className="message-author">
+                          NurseMate AI <small>· Đang trả lời</small>
+                        </span>
+                        <div className="markdown">
+                          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                            {streamingText}
+                          </ReactMarkdown>
+                          <span
+                            className="stream-cursor"
+                            aria-hidden="true"
+                          />
+                        </div>
+                      </div>
+                    </article>
+                  ) : (
+                    <div role="status" className="thinking">
+                      <span className="typing-dots" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                      </span>
+                      NurseMate đang chuẩn bị câu trả lời…
+                    </div>
+                  )}
                 </>
               )}
             </>

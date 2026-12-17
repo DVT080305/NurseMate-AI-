@@ -6551,3 +6551,20 @@ p {
     grid-template-columns: 1fr;
   }
 }
+
+.stream-cursor {
+  display: inline-block;
+  width: 7px;
+  height: 15px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  border-radius: 2px;
+  background: var(--tech-teal);
+  animation: streamCursorBlink 0.9s steps(2, start) infinite;
+}
+
+@keyframes streamCursorBlink {
+  to {
+    opacity: 0;
+  }
+}

@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { apiUser, apiError, HttpError, readJson } from "@/lib/http";
 import { chatSchema, uuidSchema } from "@/lib/validation";
 import { createWriter } from "@/lib/supabase/writer";
-import { generateStructuredAnswer, geminiError } from "@/lib/ai/gemini";
+import {
+  generateStructuredAnswer,
+  generateStructuredAnswerStream,
+  geminiError,
+} from "@/lib/ai/gemini";
 import { hydrateRecommendedVideos } from "@/lib/videos";
 import type { Conversation, Message, Profile, RecommendedVideo } from "@/types";
 
@@ -124,55 +128,149 @@ export async function POST(request: Request) {
       used += size;
     }
 
-    const aiResult = await generateStructuredAnswer(
-      (conversation as Conversation).category,
-      selected.reverse(),
-      content,
-      profileResult.data as Profile | null,
-      videoCatalog,
-    );
+    const historyChronological = selected.reverse();
+    const convCategory = (conversation as Conversation).category;
+    const profileData = profileResult.data as Profile | null;
+    const wantsStream =
+      request.headers.get("accept")?.includes("text/event-stream") ?? false;
 
-    // Strict server-side verification: videoId MUST be a valid UUID present in DB
-    let verifiedVideo: RecommendedVideo | null = null;
-    if (aiResult.videoId && uuidSchema.safeParse(aiResult.videoId).success) {
-      verifiedVideo =
-        videoCatalog.find((v) => v.id === aiResult.videoId) ?? null;
-    }
+    const persistAnswer = async (
+      aiResult: { text: string; videoId: string | null },
+    ): Promise<Message[]> => {
+      // Strict server-side verification: videoId MUST be a valid UUID present in DB
+      let verifiedVideo: RecommendedVideo | null = null;
+      if (aiResult.videoId && uuidSchema.safeParse(aiResult.videoId).success) {
+        verifiedVideo =
+          videoCatalog.find((v) => v.id === aiResult.videoId) ?? null;
+      }
 
-    // Save messages atomically. If the 4-arg RPC is not yet migrated on Supabase Cloud,
-    // gracefully fall back to the original 3-arg RPC so chat never breaks.
-    let saveResult = await writer.rpc("complete_chat_request", {
-      p_user_id: user.id,
-      p_request_id: requestId,
-      p_answer: aiResult.text,
-      ...(verifiedVideo ? { p_recommended_video_id: verifiedVideo.id } : {}),
-    });
-
-    if (saveResult.error && verifiedVideo) {
-      saveResult = await writer.rpc("complete_chat_request", {
+      // Save messages atomically. If the 4-arg RPC is not yet migrated on Supabase Cloud,
+      // gracefully fall back to the original 3-arg RPC so chat never breaks.
+      let saveResult = await writer!.rpc("complete_chat_request", {
         p_user_id: user.id,
         p_request_id: requestId,
         p_answer: aiResult.text,
+        ...(verifiedVideo ? { p_recommended_video_id: verifiedVideo.id } : {}),
+      });
+
+      if (saveResult.error && verifiedVideo) {
+        saveResult = await writer!.rpc("complete_chat_request", {
+          p_user_id: user.id,
+          p_request_id: requestId,
+          p_answer: aiResult.text,
+        });
+      }
+
+      if (saveResult.error)
+        throw new HttpError(
+          503,
+          "Không lưu được câu trả lời. Vui lòng tải lại hội thoại trước khi thử lại.",
+        );
+      reserved = null;
+
+      return ((saveResult.data ?? []) as Message[]).map((m) =>
+        m.role === "assistant" && verifiedVideo
+          ? {
+              ...m,
+              recommended_video_id: verifiedVideo.id,
+              recommended_video: verifiedVideo,
+            }
+          : m,
+      );
+    };
+
+    if (wantsStream) {
+      const encoder = new TextEncoder();
+      const activeReserved = reserved;
+      const activeWriter = writer;
+      // Ownership of `reserved` transfers into the stream lifecycle.
+      reserved = null;
+
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          let closed = false;
+          let streamReserved: { userId: string; requestId: string } | null =
+            activeReserved;
+
+          const sendEvent = (eventName: string, payload: unknown) => {
+            if (closed) return;
+            try {
+              controller.enqueue(
+                encoder.encode(
+                  `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`,
+                ),
+              );
+            } catch {
+              closed = true;
+            }
+          };
+
+          try {
+            const aiResult = await generateStructuredAnswerStream(
+              convCategory,
+              historyChronological,
+              content,
+              profileData,
+              videoCatalog,
+              (delta) => sendEvent("delta", { text: delta }),
+              request.signal,
+            );
+
+            const savedMessages = await persistAnswer(aiResult);
+            streamReserved = null;
+            sendEvent("done", { messages: savedMessages });
+          } catch (error) {
+            if (streamReserved && activeWriter) {
+              try {
+                await activeWriter.rpc("fail_chat_request", {
+                  p_user_id: streamReserved.userId,
+                  p_request_id: streamReserved.requestId,
+                });
+              } catch {
+                /* Expired reservations are reclaimed after 90 seconds. */
+              }
+            }
+            const failure =
+              error instanceof HttpError
+                ? { status: error.status, message: error.message }
+                : geminiError(error);
+            sendEvent("error", {
+              error: failure.message,
+              status: failure.status,
+            });
+          } finally {
+            if (!closed) {
+              closed = true;
+              try {
+                controller.close();
+              } catch {
+                // already closed
+              }
+            }
+          }
+        },
+      });
+
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+          "X-Accel-Buffering": "no",
+        },
       });
     }
 
-    if (saveResult.error)
-      throw new HttpError(
-        503,
-        "Không lưu được câu trả lời. Vui lòng tải lại hội thoại trước khi thử lại.",
-      );
-    reserved = null;
-
-    const savedMessages = ((saveResult.data ?? []) as Message[]).map((m) =>
-      m.role === "assistant" && verifiedVideo
-        ? {
-            ...m,
-            recommended_video_id: verifiedVideo.id,
-            recommended_video: verifiedVideo,
-          }
-        : m,
+    const aiResult = await generateStructuredAnswer(
+      convCategory,
+      historyChronological,
+      content,
+      profileData,
+      videoCatalog,
     );
 
+    const savedMessages = await persistAnswer(aiResult);
     return NextResponse.json({ messages: savedMessages });
   } catch (error) {
     if (reserved && writer) {

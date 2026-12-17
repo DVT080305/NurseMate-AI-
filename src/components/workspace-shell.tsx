@@ -5,7 +5,6 @@ import { useState } from "react";
 import {
   LayoutDashboard,
   Plus,
-  LogOut,
   PanelLeftClose,
   Menu,
   MessageSquare,
@@ -13,9 +12,13 @@ import {
   X,
   Pencil,
   Trash2,
+  ShieldCheck,
+  BookMarked,
 } from "lucide-react";
 import { Brand } from "@/components/brand";
 import { CategoryIcon } from "@/components/category-icon";
+import { AnimatedBackground } from "@/components/animated-background";
+import { SidebarAccountMenu } from "@/components/sidebar-account-menu";
 import { categories } from "@/lib/categories";
 import { createClient } from "@/lib/supabase/client";
 import type { Conversation } from "@/types";
@@ -25,12 +28,14 @@ export function WorkspaceShell({
   conversations,
   name,
   email,
+  isAdmin = false,
   loadError,
 }: {
   children: React.ReactNode;
   conversations: Conversation[];
   name: string;
   email: string;
+  isAdmin?: boolean;
   loadError: boolean;
 }) {
   const path = usePathname();
@@ -103,24 +108,28 @@ export function WorkspaceShell({
         />
       )}
       <aside className={`sidebar ${open ? "sidebar-open" : ""}`}>
-        <div className="sidebar-brand">
-          <Brand light />
-          <button
-            className="icon-button icon-button-dark mobile-close"
-            aria-label="Đóng menu"
+        <div className="sidebar-header">
+          <div className="sidebar-brand">
+            <Brand light />
+            <button
+              className="icon-button icon-button-dark mobile-close"
+              aria-label="Đóng menu"
+              onClick={() => setOpen(false)}
+            >
+              <PanelLeftClose size={19} />
+            </button>
+          </div>
+          <Link
+            href="/chat"
+            className="button new-chat"
             onClick={() => setOpen(false)}
           >
-            <PanelLeftClose size={19} />
-          </button>
+            <Plus size={18} /> Cuộc hội thoại mới
+          </Link>
         </div>
-        <Link
-          href="/chat"
-          className="button new-chat"
-          onClick={() => setOpen(false)}
-        >
-          <Plus size={18} /> Cuộc hội thoại mới
-        </Link>
-        <nav aria-label="Không gian học tập" className="workspace-nav">
+
+        <div className="sidebar-scroll">
+          <nav aria-label="Không gian học tập" className="workspace-nav">
           <Link
             href="/dashboard"
             className={path === "/dashboard" ? "active" : ""}
@@ -128,6 +137,22 @@ export function WorkspaceShell({
           >
             <LayoutDashboard size={18} /> Tổng quan
           </Link>
+          <Link
+            href="/dashboard/notebooks"
+            className={path.startsWith("/dashboard/notebooks") ? "active" : ""}
+            onClick={() => setOpen(false)}
+          >
+            <BookMarked size={18} /> Thư viện NotebookLM
+          </Link>
+          {isAdmin && (
+            <Link
+              href="/admin"
+              className={path.startsWith("/admin") ? "active" : ""}
+              onClick={() => setOpen(false)}
+            >
+              <ShieldCheck size={18} /> Quản trị (Admin)
+            </Link>
+          )}
           <span className="sidebar-label">GÓC HỌC TẬP</span>
           {categories.map((c) => (
             <Link
@@ -195,6 +220,7 @@ export function WorkspaceShell({
               Những cuộc trò chuyện của bạn sẽ xuất hiện ở đây.
             </p>
           )}
+          </div>
         </div>
         <div className="sidebar-bottom">
           <div className="sidebar-tip">
@@ -209,26 +235,19 @@ export function WorkspaceShell({
               {error}
             </p>
           )}
-          <div className="account-row">
-            <span className="avatar">
-              {(name || email || "B").charAt(0).toUpperCase()}
-            </span>
-            <div>
-              <strong>{name || "Bạn học NurseMate"}</strong>
-              <small>{email}</small>
-            </div>
-            <button
-              className="icon-button"
-              aria-label="Đăng xuất"
-              disabled={busy}
-              onClick={logout}
-            >
-              <LogOut size={17} />
-            </button>
-          </div>
+          <SidebarAccountMenu
+            name={name}
+            email={email}
+            busy={busy}
+            onLogout={() => void logout()}
+            onNavigate={() => setOpen(false)}
+          />
         </div>
       </aside>
-      <div className="workspace-main">{children}</div>
+      <div className="workspace-main bg-host">
+        <AnimatedBackground theme="light" intensity="subtle" />
+        <div className="workspace-main-inner bg-content">{children}</div>
+      </div>
       {(editing || deleting) && (
         <div className="modal-backdrop">
           <section

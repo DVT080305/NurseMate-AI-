@@ -12,6 +12,7 @@ import { requireUser } from "@/lib/auth";
 import { categories, getCategory } from "@/lib/categories";
 import { CategoryIcon } from "@/components/category-icon";
 import { ProfileForm } from "@/components/profile-form";
+import { Robot3DCanvas } from "@/components/robot-3d-canvas";
 import type { Conversation, Profile } from "@/types";
 
 export const metadata = { title: "Không gian học tập" };
@@ -33,7 +34,7 @@ export default async function Dashboard() {
   return (
     <main id="main" className="dashboard">
       <header className="workspace-heading">
-        <span>KHÔNG GIAN HỌC TẬP</span>
+        <span>KHÔNG GIAN HỌC TẬP · NEURAL WORKSPACE</span>
         <span className="workspace-badge">
           <span className="status-dot" /> NurseMate AI · Trực tuyến
         </span>
@@ -45,7 +46,7 @@ export default async function Dashboard() {
             <Sun size={14} /> MỖI NGÀY, MỘT BƯỚC TIẾN
           </div>
           <h1>Xin chào, {profile?.full_name || "bạn"}.</h1>
-          <p>Hôm nay, bạn muốn khám phá và ôn tập chủ đề điều dưỡng nào?</p>
+          <p>Hôm nay, bạn muốn khám phá và ôn tập module điều dưỡng nào?</p>
         </div>
 
         <div className="dashboard-stats">
@@ -54,7 +55,7 @@ export default async function Dashboard() {
               <BookOpen size={17} />
             </span>
             <div>
-              <strong>{categories.length} chủ đề</strong>
+              <strong>{categories.length} modules</strong>
               <small>Trụ cột điều dưỡng</small>
             </div>
           </div>
@@ -71,22 +72,21 @@ export default async function Dashboard() {
       </div>
 
       <section className="dashboard-banner">
-        <div>
+        <div className="dashboard-banner-copy">
           <span className="eyebrow eyebrow-dark">
-            <Sparkles size={13} /> KIẾN THỨC ĐI CÙNG SỰ TẬN TÂM
+            <Sparkles size={13} /> KIẾN THỨC ĐI CÙNG CÔNG NGHỆ AI
           </span>
           <h2>
             Từng câu hỏi nhỏ,
             <br />
             xây nền tảng lâm sàng vững vàng.
           </h2>
-          <Link href="/chat" className="button button-white button-small">
+          <Link href="/chat" className="button button-ice button-small">
             Bắt đầu trò chuyện <ArrowUpRight size={17} />
           </Link>
         </div>
         <div className="banner-art" aria-hidden="true">
-          <CategoryIcon category="procedures" size={62} />
-          <span className="banner-plus">+</span>
+          <Robot3DCanvas variant="compact" interactive={false} />
         </div>
       </section>
 
@@ -99,7 +99,7 @@ export default async function Dashboard() {
         {categories.map((c) => (
           <Link
             href={`/chat?category=${c.id}`}
-            className={`feature-card ${c.color}`}
+            className={`feature-card workspace-feature-card ${c.color}`}
             key={c.id}
           >
             <div className="feature-top">

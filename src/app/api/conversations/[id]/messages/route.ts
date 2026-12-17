@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { apiUser, apiError, HttpError } from "@/lib/http";
+import { hydrateRecommendedVideos } from "@/lib/videos";
 import { uuidSchema } from "@/lib/validation";
+import type { Message } from "@/types";
 export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
@@ -32,8 +34,12 @@ export async function GET(
       .order("created_at", { ascending: false })
       .limit(40);
     if (result.error) throw new HttpError(503, "Không đọc được tin nhắn.");
+    const hydrated = await hydrateRecommendedVideos(
+      supabase,
+      ((result.data ?? []) as Message[]).reverse(),
+    );
     return NextResponse.json({
-      messages: result.data.reverse(),
+      messages: hydrated,
       hasMore: result.data.length === 40,
     });
   } catch (error) {

@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { Chat } from "@/components/chat";
 import { requireUser } from "@/lib/auth";
+import { hydrateRecommendedVideos } from "@/lib/videos";
 import { uuidSchema } from "@/lib/validation";
 import type { Conversation, Message } from "@/types";
 export const metadata = { title: "Hội thoại học tập" };
@@ -27,12 +28,16 @@ export default async function ConversationPage({
     .order("created_at", { ascending: false })
     .limit(40);
   if (messageError) throw new Error("Không tải được tin nhắn.");
+  const hydratedMessages = await hydrateRecommendedVideos(
+    supabase,
+    ((messages ?? []) as Message[]).reverse(),
+  );
   return (
     <Chat
       key={id}
       conversation={data as Conversation}
       initialCategory={data.category}
-      initialMessages={((messages ?? []) as Message[]).reverse()}
+      initialMessages={hydratedMessages}
       initialHasMore={messages?.length === 40}
     />
   );

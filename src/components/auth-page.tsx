@@ -2,67 +2,123 @@ import Link from "next/link";
 import Image from "next/image";
 import {
   ArrowLeft,
-  Stethoscope,
   ShieldCheck,
   Sparkles,
   BookOpen,
   Route,
+  Cpu,
 } from "lucide-react";
 import { Brand } from "@/components/brand";
 import { AuthForm } from "@/components/auth-form";
+import { LivingImage } from "@/components/motion-primitives";
+import { AnimatedBackground } from "@/components/animated-background";
 import { isSupabaseConfigured } from "@/lib/env";
 
 export function AuthPage({ mode }: { mode: "login" | "register" }) {
   const configured = isSupabaseConfigured();
+  const isRegister = mode === "register";
+
+  const visualSrc = isRegister
+    ? "/images/ai-humanoid-bust.jpg"
+    : "/images/ai-humanoid-lab.jpg";
+  const visualAlt = isRegister
+    ? "Trợ lý robot AI y khoa 3D NurseMate đồng hành cùng sinh viên điều dưỡng"
+    : "Không gian mô phỏng lâm sàng thông minh cùng trợ lý AI NurseMate";
+
   return (
     <main id="main" className="auth-layout">
-      <aside className="auth-aside">
+      {/* LEFT: IMMERSIVE FUTURISTIC SHOWCASE */}
+      <aside className="auth-aside bg-host">
+        <AnimatedBackground theme="dark" intensity="section" />
         <div className="auth-aside-bg" aria-hidden="true">
           <Image
-            src="/images/nursing-study.jpg"
+            src="/images/ai-neural-core.jpg"
             alt=""
             fill
-            sizes="(max-width: 760px) 0vw, 46vw"
+            sizes="(max-width: 960px) 0vw, 50vw"
           />
         </div>
-        <Brand light />
+
+        <div className="auth-aside-top">
+          <Brand light />
+          <span className="auth-status-chip">
+            <span className="status-dot" /> CLINICAL AI · 24/7
+          </span>
+        </div>
+
         <div className="auth-aside-copy">
-          <span className="auth-big-icon" aria-hidden="true">
-            <Stethoscope size={30} strokeWidth={1.9} />
-          </span>
-          <span className="eyebrow eyebrow-dark">
-            ĐỒNG HÀNH TRÊN TỪNG BƯỚC TIẾN
-          </span>
+          {/* LARGE HIGH-IMPACT VISUAL FRAME */}
+          <div className="auth-visual-stage">
+            <LivingImage
+              src={visualSrc}
+              alt={visualAlt}
+              width={1280}
+              height={800}
+              priority
+              className="auth-visual-frame"
+            >
+              <div className="cinemagraph-scan" aria-hidden="true" />
+              <div className="auth-visual-hud-top">
+                <span className="hud-chip">
+                  <Cpu size={13} />{" "}
+                  {isRegister
+                    ? "NURSEMATE 3D · KHỞI TẠO"
+                    : "NEURAL WORKSPACE · LIVE"}
+                </span>
+              </div>
+              <div className="auth-visual-hud-bottom">
+                <span className="auth-hud-metric">
+                  <strong>04 Modules AI</strong>
+                  <small>Quy trình · Thuật ngữ · Tình huống · Nghề nghiệp</small>
+                </span>
+              </div>
+            </LivingImage>
+          </div>
+
           <h2>
-            Học bằng sự tò mò.
+            Học bằng tư duy.
             <br />
-            Lớn lên bằng
-            <br />
-            <span className="gradient-text-light">sự tận tâm.</span>
+            Vững vàng bằng{" "}
+            <span className="gradient-text-light">công nghệ &amp; y đức.</span>
           </h2>
           <p>
-            Không gian học tập điều dưỡng tích hợp AI để đặt câu hỏi, ôn tập quy
-            trình, rèn luyện tình huống và chuẩn bị vững vàng cho tương lai.
+            Không gian học tập điều dưỡng ứng dụng trí tuệ nhân tạo thế hệ mới —
+            ôn tập quy trình, rèn luyện tình huống lâm sàng và hoạch định lộ
+            trình sự nghiệp.
           </p>
-          <div className="auth-feature-pills">
-            <div className="auth-feature-pill">
-              <Sparkles size={16} /> Trợ lý AI giải thích rõ ràng bằng tiếng Việt
+
+          <div className="auth-feature-grid">
+            <div className="auth-feature-card">
+              <span className="auth-feature-icon">
+                <Sparkles size={15} />
+              </span>
+              <span>Giải thích lâm sàng tiếng Việt chuẩn xác</span>
             </div>
-            <div className="auth-feature-pill">
-              <BookOpen size={16} /> Ôn quy trình &amp; thuật ngữ Anh – Việt
+            <div className="auth-feature-card">
+              <span className="auth-feature-icon">
+                <BookOpen size={15} />
+              </span>
+              <span>Ôn quy trình &amp; thuật ngữ Anh – Việt</span>
             </div>
-            <div className="auth-feature-pill">
-              <Route size={16} /> Lưu trữ hội thoại &amp; cá nhân hóa mục tiêu
+            <div className="auth-feature-card">
+              <span className="auth-feature-icon">
+                <Route size={15} />
+              </span>
+              <span>Lưu lịch sử &amp; cá nhân hóa mục tiêu</span>
             </div>
           </div>
         </div>
-        <div className="hero-note">
-          <ShieldCheck size={17} /> Kiến thức vững vàng · Tương lai rộng mở
+
+        <div className="hero-note hero-note-dark">
+          <ShieldCheck size={16} /> Kiến thức vững vàng · Tương lai rộng mở
         </div>
       </aside>
 
-      <section className="auth-main">
-        <div className="auth-main-top">
+      {/* RIGHT: ELEVATED FROSTED AUTH FORM */}
+      <section className="auth-main bg-host">
+        <AnimatedBackground theme="light" intensity="subtle" />
+
+        <div className="auth-main-top bg-content">
           <span className="auth-mobile-brand">
             <Brand />
           </span>
@@ -71,18 +127,41 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
           </Link>
         </div>
 
-        <div className="auth-box">
-          <span className="eyebrow">KHÔNG GIAN HỌC TẬP CỦA BẠN</span>
-          <h1>
-            {mode === "register"
-              ? "Bắt đầu hành trình mới."
-              : "Chào mừng bạn trở lại."}
-          </h1>
-          <p>
-            {mode === "register"
-              ? "Tạo tài khoản để cùng NurseMate học thêm mỗi ngày."
-              : "Tiếp tục từ nơi bạn đã dừng lại, cùng NurseMate."}
-          </p>
+        <div className="auth-box bg-content">
+          {/* Unified Login / Register Mode Switcher */}
+          <div className="auth-mode-tabs" role="tablist" aria-label="Chế độ xác thực">
+            <Link
+              href="/login"
+              role="tab"
+              aria-selected={!isRegister}
+              className={`auth-mode-tab ${!isRegister ? "is-active" : ""}`}
+            >
+              Đăng nhập
+            </Link>
+            <Link
+              href="/register"
+              role="tab"
+              aria-selected={isRegister}
+              className={`auth-mode-tab ${isRegister ? "is-active" : ""}`}
+            >
+              Đăng ký
+            </Link>
+          </div>
+
+          <div className="auth-box-header">
+            <span className="eyebrow">KHÔNG GIAN HỌC TẬP CỦA BẠN</span>
+            <h1>
+              {isRegister
+                ? "Bắt đầu hành trình mới."
+                : "Chào mừng bạn trở lại."}
+            </h1>
+            <p>
+              {isRegister
+                ? "Tạo tài khoản miễn phí để cùng NurseMate AI học tập mỗi ngày."
+                : "Đăng nhập để tiếp tục không gian học tập và trò chuyện AI của bạn."}
+            </p>
+          </div>
+
           {!configured && (
             <div className="alert alert-info" role="status">
               <strong>Ứng dụng đang chờ kết nối Supabase.</strong>
@@ -92,14 +171,16 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
               migration rồi khởi động lại ứng dụng. Xem README.md để cài đặt.
             </div>
           )}
+
           <AuthForm mode={mode} configured={configured} />
+
           <p className="auth-disclaimer">
             NurseMate chỉ hỗ trợ học tập, không thay thế người hướng dẫn hoặc
             nhân viên y tế. Không nhập thông tin định danh người bệnh.
           </p>
         </div>
 
-        <small className="auth-copyright">
+        <small className="auth-copyright bg-content">
           NurseMate AI · Nền tảng học tập và thực hành điều dưỡng
         </small>
       </section>

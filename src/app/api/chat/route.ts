@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
 import { apiUser, apiError, HttpError, readJson } from "@/lib/http";
-import { chatSchema } from "@/lib/validation";
+import { chatSchema, uuidSchema } from "@/lib/validation";
 import { createWriter } from "@/lib/supabase/writer";
-import { generateAnswer, geminiError } from "@/lib/ai/gemini";
-import type { Conversation, Message, Profile } from "@/types";
+import { generateStructuredAnswer, geminiError } from "@/lib/ai/gemini";
+import { hydrateRecommendedVideos } from "@/lib/videos";
+import type { Conversation, Message, Profile, RecommendedVideo } from "@/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
+
 export async function POST(request: Request) {
   let reserved: { userId: string; requestId: string } | null = null;
   let writer: ReturnType<typeof createWriter> | null = null;
@@ -48,8 +50,13 @@ export async function POST(request: Request) {
         503,
         "Không thể khởi tạo yêu cầu. Vui lòng kiểm tra migration và cấu hình máy chủ.",
       );
-    if (claim.state === "completed")
-      return NextResponse.json({ messages: claim.messages });
+    if (claim.state === "completed") {
+      const hydrated = await hydrateRecommendedVideos(
+        supabase,
+        (claim.messages ?? []) as Message[],
+      );
+      return NextResponse.json({ messages: hydrated });
+    }
     if (claim.state === "limited")
       throw new HttpError(
         429,
@@ -72,7 +79,9 @@ export async function POST(request: Request) {
     if (claim.state !== "reserved")
       throw new HttpError(404, "Không tìm thấy hội thoại.");
     reserved = { userId: user.id, requestId };
-    const [historyResult, profileResult] = await Promise.all([
+
+    // Fetch history, profile, and (fault-tolerantly) the public video catalog in parallel
+    const [historyResult, profileResult, videosResult] = await Promise.all([
       supabase
         .from("messages")
         .select()
@@ -80,12 +89,29 @@ export async function POST(request: Request) {
         .order("created_at", { ascending: false })
         .limit(12),
       supabase.from("profiles").select().eq("id", user.id).maybeSingle(),
+      Promise.resolve(
+        supabase
+          .from("videos")
+          .select(
+            "id, title, description, keywords, storage_path, thumbnail_path",
+          )
+          .order("created_at", { ascending: false })
+          .limit(40),
+      ).catch(() => ({ data: null, error: new Error("VIDEO_CATALOG_FAILED") })),
     ]);
+
     if (historyResult.error || profileResult.error)
       throw new HttpError(
         503,
         "Không thể đọc lịch sử hoặc hồ sơ. Vui lòng thử lại sau.",
       );
+
+    // Fault-tolerant video catalog: if querying videos fails, AI Chat continues normally.
+    const videoCatalog =
+      !videosResult?.error && Array.isArray(videosResult?.data)
+        ? (videosResult.data as RecommendedVideo[])
+        : [];
+
     // Keep whole turns while bounding total context to 32,000 characters.
     const recent = (historyResult.data ?? []) as Message[];
     let used = 0;
@@ -97,23 +123,57 @@ export async function POST(request: Request) {
       selected.push(...pair);
       used += size;
     }
-    const answer = await generateAnswer(
+
+    const aiResult = await generateStructuredAnswer(
       (conversation as Conversation).category,
       selected.reverse(),
       content,
       profileResult.data as Profile | null,
+      videoCatalog,
     );
-    const { data: messages, error: saveError } = await writer.rpc(
-      "complete_chat_request",
-      { p_user_id: user.id, p_request_id: requestId, p_answer: answer },
-    );
-    if (saveError)
+
+    // Strict server-side verification: videoId MUST be a valid UUID present in DB
+    let verifiedVideo: RecommendedVideo | null = null;
+    if (aiResult.videoId && uuidSchema.safeParse(aiResult.videoId).success) {
+      verifiedVideo =
+        videoCatalog.find((v) => v.id === aiResult.videoId) ?? null;
+    }
+
+    // Save messages atomically. If the 4-arg RPC is not yet migrated on Supabase Cloud,
+    // gracefully fall back to the original 3-arg RPC so chat never breaks.
+    let saveResult = await writer.rpc("complete_chat_request", {
+      p_user_id: user.id,
+      p_request_id: requestId,
+      p_answer: aiResult.text,
+      ...(verifiedVideo ? { p_recommended_video_id: verifiedVideo.id } : {}),
+    });
+
+    if (saveResult.error && verifiedVideo) {
+      saveResult = await writer.rpc("complete_chat_request", {
+        p_user_id: user.id,
+        p_request_id: requestId,
+        p_answer: aiResult.text,
+      });
+    }
+
+    if (saveResult.error)
       throw new HttpError(
         503,
         "Không lưu được câu trả lời. Vui lòng tải lại hội thoại trước khi thử lại.",
       );
     reserved = null;
-    return NextResponse.json({ messages });
+
+    const savedMessages = ((saveResult.data ?? []) as Message[]).map((m) =>
+      m.role === "assistant" && verifiedVideo
+        ? {
+            ...m,
+            recommended_video_id: verifiedVideo.id,
+            recommended_video: verifiedVideo,
+          }
+        : m,
+    );
+
+    return NextResponse.json({ messages: savedMessages });
   } catch (error) {
     if (reserved && writer) {
       try {

@@ -11,7 +11,7 @@ export default async function WorkspaceLayout({
   const [profile, history] = await Promise.all([
     supabase
       .from("profiles")
-      .select("full_name")
+      .select("full_name, role")
       .eq("id", user.id)
       .maybeSingle(),
     supabase
@@ -25,6 +25,7 @@ export default async function WorkspaceLayout({
     <WorkspaceShell
       name={profile.data?.full_name ?? ""}
       email={user.email ?? ""}
+      isAdmin={profile.data?.role === "ADMIN"}
       conversations={(history.data ?? []) as Conversation[]}
       loadError={!!history.error}
     >

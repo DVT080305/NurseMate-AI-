@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -10,12 +11,26 @@ import {
   ChevronDown,
   LoaderCircle,
   ShieldCheck,
-  Sparkles,
   ArrowLeft,
+  Play,
+  Film,
+  X,
+  Maximize2,
+  AlertCircle,
+  RefreshCw,
 } from "lucide-react";
 import { categories, getCategory } from "@/lib/categories";
 import { CategoryIcon } from "@/components/category-icon";
-import type { Category, Conversation, Message } from "@/types";
+import { Robot3DCanvas } from "@/components/robot-3d-canvas";
+import { getPublicStorageUrl } from "@/lib/video-storage";
+import {
+  THUMBNAIL_BUCKET,
+  VIDEO_BUCKET,
+  type Category,
+  type Conversation,
+  type Message,
+  type RecommendedVideo,
+} from "@/types";
 
 export function Chat({
   conversation,
@@ -40,6 +55,10 @@ export function Chat({
   const [pending, setPending] = useState("");
   const [hasMore, setHasMore] = useState(initialHasMore);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [activeVideo, setActiveVideo] = useState<RecommendedVideo | null>(null);
+  const [playbackError, setPlaybackError] = useState(false);
+  const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const inFlight = useRef(false);
@@ -54,6 +73,32 @@ export function Chat({
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [lastId, pending]);
+
+  useEffect(() => {
+    if (!activeVideo) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setActiveVideo(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeVideo]);
+
+  function openRecommendedVideo(video: RecommendedVideo) {
+    setPlaybackError(false);
+    setActiveVideo(video);
+  }
+
+  function enterFullscreen() {
+    const el = videoElRef.current as
+      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+      | null;
+    if (!el) return;
+    if (el.requestFullscreen) {
+      void el.requestFullscreen().catch(() => null);
+    } else if (el.webkitEnterFullscreen) {
+      el.webkitEnterFullscreen();
+    }
+  }
 
   async function send(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -168,9 +213,9 @@ export function Chat({
         <div className="chat-content">
           {!messages.length && !pending ? (
             <div className="chat-welcome">
-              <span className="welcome-mark" aria-hidden="true">
-                <Sparkles size={30} strokeWidth={1.7} />
-              </span>
+              <div className="chat-welcome-robot">
+                <Robot3DCanvas variant="compact" interactive={false} />
+              </div>
               <span className="eyebrow">CÙNG HỌC · CÙNG TIẾN BỘ</span>
               <h2>
                 Một câu hỏi mới.
@@ -230,7 +275,16 @@ export function Chat({
                   <span
                     className={`message-avatar ${m.role === "assistant" ? "assistant-avatar" : ""}`}
                   >
-                    {m.role === "assistant" ? <Sparkles size={17} /> : "B"}
+                    {m.role === "assistant" ? (
+                      <Image
+                        src="/images/ai-humanoid-bust.jpg"
+                        alt="NurseMate AI"
+                        width={36}
+                        height={36}
+                      />
+                    ) : (
+                      "B"
+                    )}
                   </span>
                   <div className="message-body">
                     <span className="message-author">
@@ -255,6 +309,66 @@ export function Chat({
                         {m.content}
                       </ReactMarkdown>
                     </div>
+                    {m.role === "assistant" && m.recommended_video && (
+                      <div className="chat-video-card">
+                        <button
+                          type="button"
+                          className="chat-video-thumb"
+                          onClick={() =>
+                            openRecommendedVideo(m.recommended_video!)
+                          }
+                          aria-label={`Phát video gợi ý ${m.recommended_video.title}`}
+                        >
+                          {!failedThumbs[m.recommended_video.id] &&
+                          getPublicStorageUrl(
+                            THUMBNAIL_BUCKET,
+                            m.recommended_video.thumbnail_path,
+                          ) ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={
+                                getPublicStorageUrl(
+                                  THUMBNAIL_BUCKET,
+                                  m.recommended_video.thumbnail_path,
+                                )!
+                              }
+                              alt={m.recommended_video.title}
+                              loading="lazy"
+                              decoding="async"
+                              onError={() =>
+                                setFailedThumbs((prev) => ({
+                                  ...prev,
+                                  [m.recommended_video!.id]: true,
+                                }))
+                              }
+                            />
+                          ) : (
+                            <span className="chat-video-thumb-fallback">
+                              <Film size={20} />
+                            </span>
+                          )}
+                          <span className="chat-video-play-icon" aria-hidden="true">
+                            <Play size={14} fill="currentColor" />
+                          </span>
+                        </button>
+                        <div className="chat-video-info">
+                          <span className="chat-video-eyebrow">
+                            VIDEO HỌC TẬP GỢI Ý
+                          </span>
+                          <strong>{m.recommended_video.title}</strong>
+                          <button
+                            type="button"
+                            className="text-link chat-video-cta"
+                            onClick={() =>
+                              openRecommendedVideo(m.recommended_video!)
+                            }
+                          >
+                            <Play size={13} fill="currentColor" /> Phát video
+                            trực tiếp
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </article>
               ))}
@@ -352,6 +466,107 @@ export function Chat({
           </p>
         </div>
       </div>
+
+      {activeVideo && (
+        <div
+          className="modal-backdrop video-modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setActiveVideo(null);
+          }}
+        >
+          <section
+            className="modal home-video-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="chat-video-modal-title"
+          >
+            <div className="home-video-modal-head">
+              <div>
+                <span className="pillar-code">VIDEO HỌC TẬP GỢI Ý TỪ AI</span>
+                <h2 id="chat-video-modal-title">{activeVideo.title}</h2>
+              </div>
+              <div className="home-video-modal-controls">
+                {!playbackError &&
+                  getPublicStorageUrl(VIDEO_BUCKET, activeVideo.storage_path) && (
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label="Xem toàn màn hình"
+                      title="Toàn màn hình"
+                      onClick={enterFullscreen}
+                    >
+                      <Maximize2 size={18} />
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Đóng trình phát video"
+                  onClick={() => setActiveVideo(null)}
+                >
+                  <X size={20} />
+                </button>
+              </div>
+            </div>
+
+            <div className="home-video-stage">
+              {playbackError ||
+              !getPublicStorageUrl(VIDEO_BUCKET, activeVideo.storage_path) ? (
+                <div className="home-video-error" role="alert">
+                  <AlertCircle size={28} />
+                  <strong>Không thể phát video này.</strong>
+                  <p>
+                    Tệp video có thể đã bị gỡ bỏ hoặc kết nối mạng đang gián
+                    đoạn.
+                  </p>
+                  {getPublicStorageUrl(VIDEO_BUCKET, activeVideo.storage_path) && (
+                    <button
+                      type="button"
+                      className="button button-small"
+                      onClick={() => setPlaybackError(false)}
+                    >
+                      <RefreshCw size={14} /> Thử tải lại
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <video
+                  ref={videoElRef}
+                  key={activeVideo.id}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  controlsList="nodownload"
+                  poster={
+                    getPublicStorageUrl(
+                      THUMBNAIL_BUCKET,
+                      activeVideo.thumbnail_path,
+                    ) ?? undefined
+                  }
+                  src={
+                    getPublicStorageUrl(VIDEO_BUCKET, activeVideo.storage_path)!
+                  }
+                  className="home-video-player"
+                  onError={() => setPlaybackError(true)}
+                />
+              )}
+            </div>
+
+            {activeVideo.description && (
+              <p className="video-preview-desc">{activeVideo.description}</p>
+            )}
+            {activeVideo.keywords.length > 0 && (
+              <div className="video-keywords">
+                {activeVideo.keywords.map((kw) => (
+                  <span key={kw} className="video-keyword-pill">
+                    {kw}
+                  </span>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
     </main>
   );
 }

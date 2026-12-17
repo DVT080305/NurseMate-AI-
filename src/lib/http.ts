@@ -31,6 +31,22 @@ export async function apiUser(request: Request) {
     );
   return { supabase, user };
 }
+export async function apiAdmin(request: Request) {
+  const { supabase, user } = await apiUser(request);
+  const { data: profile, error } = await supabase
+    .from("profiles")
+    .select("id, role")
+    .eq("id", user.id)
+    .maybeSingle();
+  if (error)
+    throw new HttpError(
+      503,
+      "Không thể xác minh quyền quản trị. Hãy kiểm tra migration Supabase.",
+    );
+  if (!profile || profile.role !== "ADMIN")
+    throw new HttpError(403, "Bạn không có quyền truy cập khu vực quản trị.");
+  return { supabase, user };
+}
 export async function readJson(request: Request) {
   if (!request.headers.get("content-type")?.includes("application/json"))
     throw new HttpError(415, "Yêu cầu phải có định dạng JSON.");

@@ -9,7 +9,8 @@ export function Brand({ light = false }: { light?: boolean }) {
       aria-label="NurseMate AI — Trang chủ"
     >
       <span className="brand-mark" aria-hidden="true">
-        <Activity size={21} strokeWidth={2.4} />
+        <Activity size={20} strokeWidth={2.2} />
+        <span className="brand-mark-spark" />
       </span>
       <span className="brand-text">
         <span className="brand-name">

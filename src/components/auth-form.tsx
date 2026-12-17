@@ -6,6 +6,15 @@ import { ArrowRight, LoaderCircle, Eye, EyeOff } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { loginSchema, signupSchema } from "@/lib/validation";
 import { authFailure } from "@/lib/auth-errors";
+function resolveSafeNextPath(): string {
+  if (typeof window === "undefined") return "/dashboard";
+  const next = new URLSearchParams(window.location.search).get("next");
+  if (next && next.startsWith("/") && !next.startsWith("//")) {
+    return next;
+  }
+  return "/dashboard";
+}
+
 export function AuthForm({
   mode,
   configured,
@@ -43,10 +52,25 @@ export function AuthForm({
         });
         if (authError) throw authError;
         if (!data.session) {
-          setError(
-            "Supabase chưa cấp phiên đăng nhập. Vui lòng tắt Confirm Email trong Authentication → Sign In / Providers → Email của dự án. Nếu đã có tài khoản, bạn hãy đăng nhập.",
-          );
-          return;
+          // If Supabase did not immediately issue a session, sign in via server
+          // route (which auto-confirms unconfirmed accounts when configured).
+          const loginRes = await fetch("/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({
+              email: values.email,
+              password: values.password,
+            }),
+            signal: AbortSignal.timeout(30000),
+          });
+          const loginResult = await loginRes.json().catch(() => null);
+          if (!loginRes.ok || !loginResult?.ok) {
+            throw Object.assign(new Error("AUTH_FAILED"), {
+              code: loginResult?.code,
+              status: loginRes.status,
+            });
+          }
         }
       } else {
         const response = await fetch("/api/auth/login", {
@@ -63,7 +87,7 @@ export function AuthForm({
             status: response.status,
           });
       }
-      router.push("/dashboard");
+      router.push(resolveSafeNextPath());
       router.refresh();
     } catch (err) {
       setError(authFailure(err).message);

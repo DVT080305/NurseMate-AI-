@@ -1,16 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="nm-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0F172A" />
-      <stop offset="50%" stop-color="#1D4ED8" />
-      <stop offset="100%" stop-color="#06B6D4" />
+    <linearGradient id="nmTechBg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1220"/>
+      <stop offset="100%" stop-color="#142538"/>
     </linearGradient>
-    <linearGradient id="nm-pulse" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#FFFFFF" />
-      <stop offset="100%" stop-color="#22D3EE" />
+    <linearGradient id="nmTechPulse" x1="12" y1="32" x2="52" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0D9488"/>
+      <stop offset="55%" stop-color="#67D9E8"/>
+      <stop offset="100%" stop-color="#F5F8FC"/>
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="18" fill="url(#nm-bg)" />
-  <rect x="2" y="2" width="60" height="60" rx="16" fill="none" stroke="#22D3EE" stroke-opacity="0.35" stroke-width="1.5" />
-  <path d="M10 33h12l6-15 9 28 6-13h11" fill="none" stroke="url(#nm-pulse)" stroke-width="4.2" stroke-linejoin="round" stroke-linecap="round" />
+  <rect width="64" height="64" rx="18" fill="url(#nmTechBg)"/>
+  <rect x="2" y="2" width="60" height="60" rx="16" stroke="#67D9E8" stroke-opacity="0.38" stroke-width="1.5"/>
+  <path d="M12 34H22L26.5 19L33.5 45L38.5 28L42 34H52" stroke="url(#nmTechPulse)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="49" cy="17" r="3" fill="#67D9E8"/>
 </svg>

@@ -7,14 +7,25 @@ const outputSchema = z
     kind: z.enum(["answer", "clarification", "roadmap"]),
     content: z.string().max(16000),
     sections: z.array(z.string().min(1).max(6000)).max(3),
+    videoId: z.string().trim().max(64).nullable().optional(),
   })
   .strict();
+
 export const roadmapHeadings = [
   "Những việc cần thiết phải làm ngay tức thì để đạt được định hướng đó.",
   "Lộ trình các việc cần làm.",
   "Các mốc thời gian cần chú ý.",
 ];
-export function parseOutput(raw: string, category: Category): string {
+
+export type StructuredAiOutput = {
+  text: string;
+  videoId: string | null;
+};
+
+export function parseStructuredOutput(
+  raw: string,
+  category: Category,
+): StructuredAiOutput {
   let payload: unknown;
   try {
     payload = JSON.parse(raw.replace(/^\uFEFF/, "").trim());
@@ -28,6 +39,12 @@ export function parseOutput(raw: string, category: Category): string {
     /\p{Extended_Pictographic}/u.test(result.content + result.sections.join(""))
   )
     throw new AiOutputError("invalid_content");
+
+  const videoId =
+    typeof result.videoId === "string" && result.videoId.trim().length > 0
+      ? result.videoId.trim()
+      : null;
+
   if (category === "career") {
     if (
       result.kind === "roadmap" &&
@@ -36,9 +53,12 @@ export function parseOutput(raw: string, category: Category): string {
     ) {
       if (result.sections.some((s) => /^\s*#{1,6}\s/m.test(s)))
         throw new AiOutputError("invalid_content");
-      return result.sections
-        .map((s, i) => `## ${i + 1}. ${roadmapHeadings[i]}\n\n${s}`)
-        .join("\n\n");
+      return {
+        text: result.sections
+          .map((s, i) => `## ${i + 1}. ${roadmapHeadings[i]}\n\n${s}`)
+          .join("\n\n"),
+        videoId,
+      };
     }
     if (result.kind !== "clarification")
       throw new AiOutputError("invalid_content");
@@ -46,5 +66,9 @@ export function parseOutput(raw: string, category: Category): string {
     throw new AiOutputError("invalid_content");
   if (!result.content.trim() || result.sections.length)
     throw new AiOutputError("invalid_content");
-  return result.content.trim();
+  return { text: result.content.trim(), videoId };
+}
+
+export function parseOutput(raw: string, category: Category): string {
+  return parseStructuredOutput(raw, category).text;
 }

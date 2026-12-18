@@ -29,13 +29,30 @@ export async function getLatestPublicNotebooks(limit = 4): Promise<{
       },
     });
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("notebooks")
       .select(
-        "id, title, description, notebook_url, category, created_by, created_at, updated_at",
+        "id, title, description, notebook_url, file_path, file_name, category, created_by, created_at, updated_at",
       )
       .order("created_at", { ascending: false })
       .limit(limit);
+
+    // Graceful fallback if PDF columns migration hasn't been applied yet
+    if (error && error.message?.includes("file_path")) {
+      const legacy = await supabase
+        .from("notebooks")
+        .select(
+          "id, title, description, notebook_url, category, created_by, created_at, updated_at",
+        )
+        .order("created_at", { ascending: false })
+        .limit(limit);
+      data = (legacy.data ?? []).map((row) => ({
+        ...row,
+        file_path: null,
+        file_name: null,
+      }));
+      error = legacy.error;
+    }
 
     if (error) {
       return { notebooks: [], loadError: true };

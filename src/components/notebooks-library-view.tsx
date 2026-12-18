@@ -2,9 +2,10 @@
 
 import { useMemo, useState } from "react";
 import Image from "next/image";
-import { BookMarked, ExternalLink, Search, FolderKanban } from "lucide-react";
+import { BookMarked, ExternalLink, Search, FolderKanban, FileText } from "lucide-react";
 import { getNotebookCover } from "@/lib/notebook-cover";
-import type { Notebook } from "@/types";
+import { getPublicStorageUrl } from "@/lib/video-storage";
+import { DOCUMENT_BUCKET, type Notebook } from "@/types";
 
 export function NotebooksLibraryView({
   notebooks,
@@ -150,14 +151,22 @@ export function NotebooksLibraryView({
           <div className="video-grid">
             {filtered.map((item) => {
               const cover = getNotebookCover(item.category);
+              const isPdf = Boolean(item.file_path);
+              const href = isPdf
+                ? getPublicStorageUrl(DOCUMENT_BUCKET, item.file_path) || "#"
+                : item.notebook_url || "#";
               return (
                 <article key={item.id} className="video-card">
                   <a
-                    href={item.notebook_url}
+                    href={href}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="notebook-cover-wrap"
-                    aria-label={`Mở tài liệu ${item.title} trên NotebookLM`}
+                    aria-label={
+                      isPdf
+                        ? `Mở tài liệu PDF ${item.title}`
+                        : `Mở tài liệu ${item.title} trên NotebookLM`
+                    }
                   >
                     <Image
                       src={cover.src}
@@ -167,7 +176,7 @@ export function NotebooksLibraryView({
                       className="notebook-cover-img"
                     />
                     <span className="home-video-badge">
-                      {item.category || "NotebookLM"}
+                      {item.category || (isPdf ? "PDF" : "NotebookLM")}
                     </span>
                   </a>
 
@@ -180,16 +189,26 @@ export function NotebooksLibraryView({
                     </div>
                     <p className="video-card-desc">
                       {item.description ||
-                        "Tài liệu học tập điều dưỡng tổng hợp trên Google NotebookLM."}
+                        (isPdf
+                          ? "Tài liệu học tập điều dưỡng định dạng PDF."
+                          : "Tài liệu học tập điều dưỡng tổng hợp trên Google NotebookLM.")}
                     </p>
                     <div className="video-card-actions">
                       <a
-                        href={item.notebook_url}
+                        href={href}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-link"
                       >
-                        Mở trên NotebookLM <ExternalLink size={14} />
+                        {isPdf ? (
+                          <>
+                            Xem tài liệu PDF <FileText size={14} />
+                          </>
+                        ) : (
+                          <>
+                            Mở trên NotebookLM <ExternalLink size={14} />
+                          </>
+                        )}
                       </a>
                     </div>
                   </div>

@@ -1,11 +1,18 @@
 import {
+  DOCUMENT_BUCKET,
+  MAX_DOCUMENT_BYTES,
   MAX_VIDEO_BYTES,
   THUMBNAIL_BUCKET,
   VIDEO_BUCKET,
 } from "@/types";
 
+export type PublicBucket =
+  | typeof VIDEO_BUCKET
+  | typeof THUMBNAIL_BUCKET
+  | typeof DOCUMENT_BUCKET;
+
 export function getPublicStorageUrl(
-  bucket: typeof VIDEO_BUCKET | typeof THUMBNAIL_BUCKET,
+  bucket: PublicBucket,
   storagePath: string | null | undefined,
 ): string | null {
   if (!storagePath) return null;
@@ -25,6 +32,28 @@ export function buildVideoStoragePaths() {
     videoPath: `${year}/${id}.mp4`,
     thumbnailPath: `${year}/${id}.jpg`,
   };
+}
+
+export function buildDocumentStoragePath() {
+  const year = new Date().getUTCFullYear();
+  const id = crypto.randomUUID();
+  return `${year}/${id}.pdf`;
+}
+
+export function validatePdfFile(file: File): string | null {
+  const isPdf =
+    file.type === "application/pdf" ||
+    file.name.toLowerCase().endsWith(".pdf");
+  if (!isPdf) {
+    return "Chỉ hỗ trợ định dạng tài liệu PDF (.pdf).";
+  }
+  if (file.size <= 0) {
+    return "Tệp PDF rỗng hoặc không hợp lệ.";
+  }
+  if (file.size > MAX_DOCUMENT_BYTES) {
+    return `Dung lượng tệp PDF vượt quá giới hạn 20 MB (tệp hiện tại: ${formatFileSize(file.size)}).`;
+  }
+  return null;
 }
 
 export function parseKeywordsInput(raw: string): string[] {
@@ -158,7 +187,7 @@ export async function uploadDirectToStorage({
   accessToken,
   onProgress,
 }: {
-  bucket: typeof VIDEO_BUCKET | typeof THUMBNAIL_BUCKET;
+  bucket: PublicBucket;
   path: string;
   file: Blob;
   contentType: string;

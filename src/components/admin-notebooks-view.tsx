@@ -14,10 +14,29 @@ import {
   CheckCircle2,
   Link2,
   FolderKanban,
+  FileText,
+  Upload,
 } from "lucide-react";
 import { getNotebookCover } from "@/lib/notebook-cover";
 import { notebookUrlSchema } from "@/lib/validation";
-import type { Notebook } from "@/types";
+import {
+  buildDocumentStoragePath,
+  formatFileSize,
+  getPublicStorageUrl,
+  uploadDirectToStorage,
+  validatePdfFile,
+} from "@/lib/video-storage";
+import { createClient } from "@/lib/supabase/client";
+import { DOCUMENT_BUCKET, type Notebook } from "@/types";
+
+type SourceMode = "pdf" | "link";
+
+function getNotebookHref(item: Notebook): string {
+  if (item.file_path) {
+    return getPublicStorageUrl(DOCUMENT_BUCKET, item.file_path) || "#";
+  }
+  return item.notebook_url || "#";
+}
 
 export function AdminNotebooksView({
   initialNotebooks,
@@ -31,19 +50,22 @@ export function AdminNotebooksView({
   const [refreshing, setRefreshing] = useState(false);
   const [bannerError, setBannerError] = useState(
     loadError
-      ? "Không tải được danh sách NotebookLM. Hãy chạy migration 202612170004_notebooks_library.sql trên Supabase."
+      ? "Không tải được danh sách tài liệu. Hãy kiểm tra các migration bảng notebooks trên Supabase."
       : "",
   );
   const [bannerSuccess, setBannerSuccess] = useState("");
 
   // Modal state
   const [formMode, setFormMode] = useState<"add" | "edit" | null>(null);
+  const [sourceMode, setSourceMode] = useState<SourceMode>("pdf");
   const [editing, setEditing] = useState<Notebook | null>(null);
   const [deleting, setDeleting] = useState<Notebook | null>(null);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [notebookUrl, setNotebookUrl] = useState("");
   const [category, setCategory] = useState("");
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState("");
 
@@ -65,6 +87,11 @@ export function AdminNotebooksView({
     return set.size;
   }, [notebooks]);
 
+  const pdfCount = useMemo(
+    () => notebooks.filter((n) => Boolean(n.file_path)).length,
+    [notebooks],
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return notebooks;
@@ -72,7 +99,8 @@ export function AdminNotebooksView({
       (n) =>
         n.title.toLowerCase().includes(q) ||
         n.category.toLowerCase().includes(q) ||
-        n.description.toLowerCase().includes(q),
+        n.description.toLowerCase().includes(q) ||
+        (n.file_name ?? "").toLowerCase().includes(q),
     );
   }, [notebooks, query]);
 
@@ -94,7 +122,7 @@ export function AdminNotebooksView({
       setBannerError(
         err instanceof Error
           ? err.message
-          : "Không tải được danh sách NotebookLM.",
+          : "Không tải được danh sách tài liệu.",
       );
     } finally {
       setRefreshing(false);
@@ -103,10 +131,13 @@ export function AdminNotebooksView({
 
   function openAddModal() {
     setEditing(null);
+    setSourceMode("pdf");
     setTitle("");
     setDescription("");
     setNotebookUrl("");
     setCategory("");
+    setPdfFile(null);
+    setUploadProgress(0);
     setModalError("");
     setBannerSuccess("");
     setFormMode("add");
@@ -114,13 +145,36 @@ export function AdminNotebooksView({
 
   function openEditModal(item: Notebook) {
     setEditing(item);
+    setSourceMode(item.file_path ? "pdf" : "link");
     setTitle(item.title);
     setDescription(item.description);
-    setNotebookUrl(item.notebook_url);
+    setNotebookUrl(item.notebook_url ?? "");
     setCategory(item.category);
+    setPdfFile(null);
+    setUploadProgress(0);
     setModalError("");
     setBannerSuccess("");
     setFormMode("edit");
+  }
+
+  function handlePdfFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    setModalError("");
+    const file = e.target.files?.[0] ?? null;
+    if (!file) {
+      setPdfFile(null);
+      return;
+    }
+    const err = validatePdfFile(file);
+    if (err) {
+      setModalError(err);
+      setPdfFile(null);
+      e.target.value = "";
+      return;
+    }
+    setPdfFile(file);
+    if (!title.trim()) {
+      setTitle(file.name.replace(/\.pdf$/i, "").slice(0, 200));
+    }
   }
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -133,18 +187,63 @@ export function AdminNotebooksView({
       setModalError("Vui lòng nhập tiêu đề tài liệu.");
       return;
     }
-    const urlCheck = notebookUrlSchema.safeParse(notebookUrl);
-    if (!urlCheck.success) {
-      setModalError(urlCheck.error.issues[0]?.message || "URL không hợp lệ.");
+
+    const isEdit = formMode === "edit" && Boolean(editing);
+
+    if (sourceMode === "link") {
+      const urlCheck = notebookUrlSchema.safeParse(notebookUrl);
+      if (!urlCheck.success) {
+        setModalError(urlCheck.error.issues[0]?.message || "URL không hợp lệ.");
+        return;
+      }
+    } else if (!pdfFile && !(isEdit && editing?.file_path)) {
+      setModalError("Vui lòng chọn tệp PDF (tối đa 20 MB) để tải lên.");
       return;
     }
 
     setBusy(true);
+    setUploadProgress(0);
+    let uploadedPath: string | null = null;
+
     try {
-      const isEdit = formMode === "edit" && editing;
-      const endpoint = isEdit
-        ? `/api/admin/notebooks/${editing.id}`
-        : "/api/admin/notebooks";
+      let nextFilePath: string | null =
+        sourceMode === "pdf" ? (editing?.file_path ?? null) : null;
+      let nextFileName: string | null =
+        sourceMode === "pdf" ? (editing?.file_name ?? null) : null;
+      let nextNotebookUrl: string | null =
+        sourceMode === "link" ? notebookUrl.trim() : null;
+
+      if (sourceMode === "pdf" && pdfFile) {
+        const supabase = createClient();
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        if (!session?.access_token) {
+          throw new Error(
+            "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+          );
+        }
+
+        const storagePath = buildDocumentStoragePath();
+        await uploadDirectToStorage({
+          bucket: DOCUMENT_BUCKET,
+          path: storagePath,
+          file: pdfFile,
+          contentType: "application/pdf",
+          accessToken: session.access_token,
+          onProgress: (pct) => setUploadProgress(pct),
+        });
+        uploadedPath = storagePath;
+        nextFilePath = storagePath;
+        nextFileName = pdfFile.name.slice(0, 255);
+        nextNotebookUrl = null;
+      }
+
+      const endpoint =
+        isEdit && editing
+          ? `/api/admin/notebooks/${editing.id}`
+          : "/api/admin/notebooks";
+
       const res = await fetch(endpoint, {
         method: isEdit ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
@@ -152,13 +251,36 @@ export function AdminNotebooksView({
         body: JSON.stringify({
           title: trimmedTitle,
           description: description.trim(),
-          notebook_url: urlCheck.data,
+          notebook_url: nextNotebookUrl,
+          file_path: nextFilePath,
+          file_name: nextFileName,
           category: category.trim(),
         }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.notebook) {
-        throw new Error(data?.error || "Không thể lưu tài liệu NotebookLM.");
+        // Clean up orphan PDF if DB save failed
+        if (uploadedPath) {
+          const supabase = createClient();
+          await supabase.storage
+            .from(DOCUMENT_BUCKET)
+            .remove([uploadedPath])
+            .catch(() => undefined);
+        }
+        throw new Error(data?.error || "Không thể lưu tài liệu.");
+      }
+
+      // If replacing an old PDF or switching from PDF to Link, remove previous Storage file
+      if (
+        isEdit &&
+        editing?.file_path &&
+        editing.file_path !== nextFilePath
+      ) {
+        const supabase = createClient();
+        await supabase.storage
+          .from(DOCUMENT_BUCKET)
+          .remove([editing.file_path])
+          .catch(() => undefined);
       }
 
       const saved = data.notebook as Notebook;
@@ -169,10 +291,12 @@ export function AdminNotebooksView({
         setBannerSuccess(`Đã cập nhật tài liệu "${saved.title}".`);
       } else {
         setNotebooks((prev) => [saved, ...prev]);
-        setBannerSuccess(`Đã thêm tài liệu NotebookLM "${saved.title}".`);
+        setBannerSuccess(`Đã thêm tài liệu "${saved.title}".`);
       }
       setFormMode(null);
       setEditing(null);
+      setPdfFile(null);
+      setUploadProgress(0);
     } catch (err) {
       setModalError(
         err instanceof Error ? err.message : "Không thể lưu tài liệu.",
@@ -207,25 +331,32 @@ export function AdminNotebooksView({
     }
   }
 
+  const canSubmit =
+    !busy &&
+    Boolean(title.trim()) &&
+    (sourceMode === "link"
+      ? Boolean(notebookUrl.trim())
+      : Boolean(pdfFile) || (formMode === "edit" && Boolean(editing?.file_path)));
+
   return (
     <main id="main" className="dashboard">
       <header className="workspace-heading">
-        <span>ADMIN DASHBOARD · QUẢN LÝ NOTEBOOKLM</span>
+        <span>ADMIN DASHBOARD · QUẢN LÝ TÀI LIỆU &amp; NOTEBOOKLM</span>
         <span className="workspace-badge">
-          <span className="status-dot" /> notebooklm.google.com ·
-          notebook.google.com
+          <span className="status-dot" /> PDF (≤ 20 MB) · NotebookLM HTTPS
         </span>
       </header>
 
       <div className="dashboard-intro">
         <div>
           <div className="eyebrow">
-            <BookMarked size={14} /> THƯ VIỆN TÀI LIỆU NOTEBOOKLM
+            <BookMarked size={14} /> THƯ VIỆN TÀI LIỆU HỌC TẬP
           </div>
-          <h1>Quản lý kho tài liệu NotebookLM.</h1>
+          <h1>Quản lý kho tài liệu PDF &amp; NotebookLM.</h1>
           <p>
-            Thêm, chỉnh sửa và quản lý các liên kết tài liệu NotebookLM chính
-            thức. Ảnh minh họa được chọn tự động theo chủ đề.
+            Tải lên trực tiếp tệp giáo trình PDF (tối đa 20 MB) hoặc gắn liên
+            kết sổ tay NotebookLM chính thức. Ảnh minh họa tự động chọn theo chủ
+            đề.
           </p>
         </div>
 
@@ -249,7 +380,7 @@ export function AdminNotebooksView({
         </div>
       </div>
 
-      <section className="admin-stats-grid" aria-label="Thống kê NotebookLM">
+      <section className="admin-stats-grid" aria-label="Thống kê tài liệu">
         <div className="stat-chip">
           <span className="round-icon round-icon-sm blue">
             <BookMarked size={17} />
@@ -261,20 +392,20 @@ export function AdminNotebooksView({
         </div>
         <div className="stat-chip">
           <span className="round-icon round-icon-sm teal">
+            <FileText size={17} />
+          </span>
+          <div>
+            <strong>{pdfCount} tệp PDF</strong>
+            <small>{notebooks.length - pdfCount} liên kết NotebookLM</small>
+          </div>
+        </div>
+        <div className="stat-chip">
+          <span className="round-icon round-icon-sm violet">
             <FolderKanban size={17} />
           </span>
           <div>
             <strong>{uniqueCategories} chủ đề</strong>
             <small>Phân loại học tập</small>
-          </div>
-        </div>
-        <div className="stat-chip">
-          <span className="round-icon round-icon-sm violet">
-            <Link2 size={17} />
-          </span>
-          <div>
-            <strong>HTTPS Official</strong>
-            <small>Tên miền NotebookLM chuẩn</small>
           </div>
         </div>
       </section>
@@ -298,8 +429,8 @@ export function AdminNotebooksView({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Tìm theo tiêu đề, chủ đề hoặc mô tả…"
-              aria-label="Tìm tài liệu NotebookLM"
+              placeholder="Tìm theo tiêu đề, chủ đề, tên tệp PDF…"
+              aria-label="Tìm tài liệu"
             />
           </div>
           <span className="muted small">
@@ -311,6 +442,8 @@ export function AdminNotebooksView({
           <div className="video-grid">
             {filtered.map((item) => {
               const cover = getNotebookCover(item.category);
+              const isPdf = Boolean(item.file_path);
+              const href = getNotebookHref(item);
               return (
                 <article key={item.id} className="video-card">
                   <div className="notebook-cover-wrap">
@@ -322,7 +455,7 @@ export function AdminNotebooksView({
                       className="notebook-cover-img"
                     />
                     <span className="home-video-badge">
-                      {item.category || "NotebookLM"}
+                      {item.category || (isPdf ? "Tài liệu PDF" : "NotebookLM")}
                     </span>
                   </div>
 
@@ -336,15 +469,32 @@ export function AdminNotebooksView({
                     {item.description && (
                       <p className="video-card-desc">{item.description}</p>
                     )}
+                    {isPdf && item.file_name && (
+                      <p className="muted small">
+                        <FileText
+                          size={13}
+                          style={{ display: "inline", verticalAlign: "-2px" }}
+                        />{" "}
+                        {item.file_name}
+                      </p>
+                    )}
 
                     <div className="video-card-actions">
                       <a
-                        href={item.notebook_url}
+                        href={href}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="video-action-btn"
                       >
-                        <ExternalLink size={14} /> Mở link
+                        {isPdf ? (
+                          <>
+                            <FileText size={14} /> Mở PDF
+                          </>
+                        ) : (
+                          <>
+                            <ExternalLink size={14} /> Mở link
+                          </>
+                        )}
                       </a>
                       <button
                         type="button"
@@ -375,12 +525,12 @@ export function AdminNotebooksView({
             <h3>
               {notebooks.length
                 ? "Không tìm thấy tài liệu phù hợp"
-                : "Chưa có tài liệu NotebookLM nào"}
+                : "Chưa có tài liệu học tập nào"}
             </h3>
             <p>
               {notebooks.length
                 ? "Thử thay đổi từ khóa tìm kiếm của bạn."
-                : "Bấm Thêm tài liệu mới để gắn liên kết NotebookLM đầu tiên cho sinh viên."}
+                : "Bấm Thêm tài liệu mới để tải lên tệp PDF hoặc gắn liên kết NotebookLM cho sinh viên."}
             </p>
             {!notebooks.length && (
               <button
@@ -415,17 +565,51 @@ export function AdminNotebooksView({
             </button>
             <h2 id="notebook-form-title">
               {formMode === "edit"
-                ? "Chỉnh sửa tài liệu NotebookLM"
-                : "Thêm tài liệu NotebookLM mới"}
+                ? "Chỉnh sửa tài liệu học tập"
+                : "Thêm tài liệu học tập mới"}
             </h2>
             <p>
-              Nhập đường dẫn chính thức qua HTTPS từ{" "}
-              <code>notebooklm.google.com</code> hoặc{" "}
-              <code>notebook.google.com</code>. Ảnh bìa tự động nhận diện theo
-              chủ đề bạn nhập.
+              Chọn tải trực tiếp tệp <strong>PDF (tối đa 20 MB)</strong> lên
+              Supabase Storage hoặc nhập đường dẫn NotebookLM chính thức qua
+              HTTPS.
             </p>
 
             <form onSubmit={handleSubmit} className="video-modal-form">
+              <div
+                className="auth-mode-tabs"
+                role="tablist"
+                aria-label="Loại nguồn tài liệu"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sourceMode === "pdf"}
+                  className={`auth-mode-tab ${sourceMode === "pdf" ? "is-active" : ""}`}
+                  disabled={busy}
+                  onClick={() => {
+                    setSourceMode("pdf");
+                    setModalError("");
+                  }}
+                >
+                  <Upload size={14} style={{ marginRight: 6 }} />
+                  Tải tệp PDF
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sourceMode === "link"}
+                  className={`auth-mode-tab ${sourceMode === "link" ? "is-active" : ""}`}
+                  disabled={busy}
+                  onClick={() => {
+                    setSourceMode("link");
+                    setModalError("");
+                  }}
+                >
+                  <Link2 size={14} style={{ marginRight: 6 }} />
+                  Link NotebookLM
+                </button>
+              </div>
+
               <div className="thumb-preview-row">
                 <div className="notebook-mini-cover">
                   <Image
@@ -439,10 +623,47 @@ export function AdminNotebooksView({
                 <div>
                   <strong>Ảnh bìa tự động: {previewCover.label}</strong>
                   <small>
-                    Tự động cập nhật theo chủ đề · không cần tải ảnh lên Storage
+                    Tự động cập nhật theo chủ đề · không cần tải ảnh bìa riêng
                   </small>
                 </div>
               </div>
+
+              {sourceMode === "pdf" ? (
+                <label>
+                  Tệp tài liệu PDF (tối đa 20 MB)
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    onChange={handlePdfFileChange}
+                    disabled={busy}
+                  />
+                  {pdfFile ? (
+                    <small className="muted">
+                      Đã chọn: <strong>{pdfFile.name}</strong> (
+                      {formatFileSize(pdfFile.size)})
+                    </small>
+                  ) : formMode === "edit" && editing?.file_path ? (
+                    <small className="muted">
+                      Đang dùng tệp:{" "}
+                      <strong>{editing.file_name || editing.file_path}</strong>{" "}
+                      (chọn tệp mới nếu muốn thay thế)
+                    </small>
+                  ) : null}
+                </label>
+              ) : (
+                <label>
+                  Đường dẫn NotebookLM (HTTPS)
+                  <input
+                    type="url"
+                    value={notebookUrl}
+                    onChange={(e) => setNotebookUrl(e.target.value)}
+                    required
+                    maxLength={1000}
+                    placeholder="https://notebooklm.google.com/... hoặc https://notebook.google.com/..."
+                    disabled={busy}
+                  />
+                </label>
+              )}
 
               <label>
                 Tiêu đề tài liệu
@@ -451,7 +672,7 @@ export function AdminNotebooksView({
                   onChange={(e) => setTitle(e.target.value)}
                   required
                   maxLength={200}
-                  placeholder="Ví dụ: Tổng hợp quy trình kiểm soát nhiễm khuẩn bệnh viện"
+                  placeholder="Ví dụ: Giáo trình kiểm soát nhiễm khuẩn bệnh viện"
                   disabled={busy}
                 />
               </label>
@@ -468,19 +689,6 @@ export function AdminNotebooksView({
               </label>
 
               <label>
-                Đường dẫn NotebookLM (HTTPS)
-                <input
-                  type="url"
-                  value={notebookUrl}
-                  onChange={(e) => setNotebookUrl(e.target.value)}
-                  required
-                  maxLength={1000}
-                  placeholder="https://notebooklm.google.com/... hoặc https://notebook.google.com/..."
-                  disabled={busy}
-                />
-              </label>
-
-              <label>
                 Mô tả ngắn
                 <textarea
                   value={description}
@@ -491,6 +699,18 @@ export function AdminNotebooksView({
                   disabled={busy}
                 />
               </label>
+
+              {busy && sourceMode === "pdf" && pdfFile && (
+                <div className="upload-progress-wrap" role="status">
+                  <div className="upload-progress-bar">
+                    <div
+                      className="upload-progress-fill"
+                      style={{ width: `${uploadProgress}%` }}
+                    />
+                  </div>
+                  <small>Đang tải tệp PDF lên máy chủ: {uploadProgress}%</small>
+                </div>
+              )}
 
               {modalError && (
                 <p className="alert alert-error" role="alert">
@@ -507,15 +727,14 @@ export function AdminNotebooksView({
                 >
                   Hủy
                 </button>
-                <button
-                  className="button"
-                  disabled={busy || !title.trim() || !notebookUrl.trim()}
-                >
+                <button className="button" disabled={!canSubmit}>
                   {busy
                     ? "Đang lưu…"
                     : formMode === "edit"
                       ? "Lưu thay đổi"
-                      : "Thêm tài liệu"}
+                      : sourceMode === "pdf"
+                        ? "Tải lên & Lưu tài liệu"
+                        : "Thêm tài liệu"}
                 </button>
               </div>
             </form>
@@ -541,10 +760,12 @@ export function AdminNotebooksView({
             >
               <X size={19} />
             </button>
-            <h2 id="delete-notebook-title">Xóa tài liệu NotebookLM?</h2>
+            <h2 id="delete-notebook-title">Xóa tài liệu học tập?</h2>
             <p>
-              Tài liệu <strong>{deleting.title}</strong> sẽ bị gỡ khỏi trang chủ
-              và thư viện học tập. Thao tác này không thể hoàn tác.
+              Tài liệu <strong>{deleting.title}</strong>
+              {deleting.file_path ? " và tệp PDF tương ứng trên Storage" : ""} sẽ
+              bị gỡ khỏi trang chủ và thư viện học tập. Thao tác này không thể
+              hoàn tác.
             </p>
             {modalError && (
               <p className="alert alert-error" role="alert">

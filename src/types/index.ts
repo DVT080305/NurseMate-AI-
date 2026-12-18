@@ -3,8 +3,10 @@ export type UserRole = "USER" | "ADMIN";
 
 export const VIDEO_BUCKET = "learning-videos" as const;
 export const THUMBNAIL_BUCKET = "video-thumbnails" as const;
+export const DOCUMENT_BUCKET = "learning-documents" as const;
 export const MAX_VIDEO_BYTES = 40 * 1024 * 1024;
 export const MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024;
+export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 
 export type Profile = {
   id: string;
@@ -63,7 +65,9 @@ export type Notebook = {
   id: string;
   title: string;
   description: string;
-  notebook_url: string;
+  notebook_url: string | null;
+  file_path?: string | null;
+  file_name?: string | null;
   category: string;
   created_by: string | null;
   created_at: string;

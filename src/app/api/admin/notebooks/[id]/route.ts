@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { apiAdmin, apiError, HttpError, readJson } from "@/lib/http";
 import { notebookUpdateSchema, uuidSchema } from "@/lib/validation";
-import type { Notebook } from "@/types";
+import { DOCUMENT_BUCKET, type Notebook } from "@/types";
 
 export async function PATCH(
   request: Request,
@@ -28,7 +28,7 @@ export async function PATCH(
       .update(parsed.data)
       .eq("id", id)
       .select(
-        "id, title, description, notebook_url, category, created_by, created_at, updated_at",
+        "id, title, description, notebook_url, file_path, file_name, category, created_by, created_at, updated_at",
       )
       .maybeSingle();
 
@@ -66,14 +66,22 @@ export async function DELETE(
       .from("notebooks")
       .delete()
       .eq("id", id)
-      .select("id")
+      .select("id, file_path")
       .maybeSingle();
 
     if (error) {
-      throw new HttpError(503, "Không xóa được tài liệu NotebookLM.");
+      throw new HttpError(503, "Không xóa được tài liệu.");
     }
     if (!deleted) {
       throw new HttpError(404, "Tài liệu không tồn tại hoặc đã bị xóa.");
+    }
+
+    // Best-effort cleanup of uploaded PDF from Supabase Storage
+    if (deleted.file_path && supabase.storage) {
+      await supabase.storage
+        .from(DOCUMENT_BUCKET)
+        .remove([deleted.file_path])
+        .catch(() => undefined);
     }
 
     revalidatePath("/");

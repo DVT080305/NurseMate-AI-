@@ -2,12 +2,13 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { BookMarked, ExternalLink, ArrowUpRight } from "lucide-react";
+import { BookMarked, ExternalLink, ArrowUpRight, FileText } from "lucide-react";
 import { Reveal } from "@/components/reveal";
 import { TiltCard } from "@/components/motion-primitives";
 import { AnimatedBackground } from "@/components/animated-background";
 import { getNotebookCover } from "@/lib/notebook-cover";
-import type { Notebook } from "@/types";
+import { getPublicStorageUrl } from "@/lib/video-storage";
+import { DOCUMENT_BUCKET, type Notebook } from "@/types";
 
 export function HomeNotebooksSection({
   notebooks,
@@ -55,6 +56,10 @@ export function HomeNotebooksSection({
           <div className="home-notebooks-grid">
             {notebooks.map((item, index) => {
               const cover = getNotebookCover(item.category);
+              const isPdf = Boolean(item.file_path);
+              const href = isPdf
+                ? getPublicStorageUrl(DOCUMENT_BUCKET, item.file_path) || "#"
+                : item.notebook_url || "#";
               return (
                 <Reveal
                   key={item.id}
@@ -64,7 +69,7 @@ export function HomeNotebooksSection({
                 >
                   <TiltCard maxTilt={4} className="home-video-tilt">
                     <a
-                      href={item.notebook_url}
+                      href={href}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="home-notebook-card"
@@ -78,17 +83,27 @@ export function HomeNotebooksSection({
                           className="notebook-cover-img"
                         />
                         <span className="home-video-badge">
-                          {item.category || "NotebookLM"}
+                          {item.category || (isPdf ? "PDF" : "NotebookLM")}
                         </span>
                       </div>
                       <div className="home-notebook-body">
                         <h3>{item.title}</h3>
                         <p>
                           {item.description ||
-                            "Tài liệu học tập điều dưỡng tổng hợp trên Google NotebookLM."}
+                            (isPdf
+                              ? "Tài liệu học tập điều dưỡng định dạng PDF."
+                              : "Tài liệu học tập điều dưỡng tổng hợp trên Google NotebookLM.")}
                         </p>
                         <span className="home-notebook-cta">
-                          Mở trên NotebookLM <ExternalLink size={14} />
+                          {isPdf ? (
+                            <>
+                              Xem tài liệu PDF <FileText size={14} />
+                            </>
+                          ) : (
+                            <>
+                              Mở trên NotebookLM <ExternalLink size={14} />
+                            </>
+                          )}
                         </span>
                       </div>
                     </a>

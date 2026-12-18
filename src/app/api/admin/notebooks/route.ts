@@ -10,7 +10,7 @@ export async function GET(request: Request) {
     const { data, error } = await supabase
       .from("notebooks")
       .select(
-        "id, title, description, notebook_url, category, created_by, created_at, updated_at",
+        "id, title, description, notebook_url, file_path, file_name, category, created_by, created_at, updated_at",
       )
       .order("created_at", { ascending: false })
       .limit(200);
@@ -47,12 +47,14 @@ export async function POST(request: Request) {
       .insert({
         title: parsed.data.title,
         description: parsed.data.description,
-        notebook_url: parsed.data.notebook_url,
+        notebook_url: parsed.data.notebook_url ?? null,
+        file_path: parsed.data.file_path ?? null,
+        file_name: parsed.data.file_name ?? null,
         category: parsed.data.category,
         created_by: user.id,
       })
       .select(
-        "id, title, description, notebook_url, category, created_by, created_at, updated_at",
+        "id, title, description, notebook_url, file_path, file_name, category, created_by, created_at, updated_at",
       )
       .single();
 

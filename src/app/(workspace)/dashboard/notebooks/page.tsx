@@ -11,7 +11,7 @@ export default async function DashboardNotebooksPage() {
   const { data, error } = await supabase
     .from("notebooks")
     .select(
-      "id, title, description, notebook_url, category, created_by, created_at, updated_at",
+      "id, title, description, notebook_url, file_path, file_name, category, created_by, created_at, updated_at",
     )
     .order("created_at", { ascending: false })
     .limit(200);

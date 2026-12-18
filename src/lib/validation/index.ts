@@ -208,14 +208,27 @@ export const notebookCreateSchema = z
       .trim()
       .max(2000, "Mô tả tối đa 2.000 ký tự.")
       .default(""),
-    notebook_url: notebookUrlSchema,
+    notebook_url: notebookUrlSchema.nullable().optional().default(null),
+    file_path: safeStoragePath.nullable().optional().default(null),
+    file_name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(255, "Tên tệp tối đa 255 ký tự.")
+      .nullable()
+      .optional()
+      .default(null),
     category: z
       .string()
       .trim()
       .max(100, "Chủ đề tối đa 100 ký tự.")
       .default(""),
   })
-  .strict();
+  .strict()
+  .refine(
+    (obj) => Boolean(obj.notebook_url) || Boolean(obj.file_path),
+    "Vui lòng tải lên tệp PDF hoặc nhập đường dẫn NotebookLM hợp lệ.",
+  );
 
 export const notebookUpdateSchema = z
   .object({
@@ -230,7 +243,15 @@ export const notebookUpdateSchema = z
       .trim()
       .max(2000, "Mô tả tối đa 2.000 ký tự.")
       .optional(),
-    notebook_url: notebookUrlSchema.optional(),
+    notebook_url: notebookUrlSchema.nullable().optional(),
+    file_path: safeStoragePath.nullable().optional(),
+    file_name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(255, "Tên tệp tối đa 255 ký tự.")
+      .nullable()
+      .optional(),
     category: z
       .string()
       .trim()

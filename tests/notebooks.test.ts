@@ -62,15 +62,30 @@ beforeAll(async () => {
     create role authenticated;
     create role service_role bypassrls;
     create schema auth;
+    create schema storage;
     create table auth.users(
       id uuid primary key,
       email text,
       raw_user_meta_data jsonb
     );
+    create table storage.buckets(
+      id text primary key,
+      name text,
+      public boolean,
+      file_size_limit bigint,
+      allowed_mime_types text[]
+    );
+    create table storage.objects(
+      id uuid primary key default gen_random_uuid(),
+      bucket_id text,
+      name text
+    );
+    alter table storage.objects enable row level security;
     create function auth.uid() returns uuid language sql stable as $$
       select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
     $$;
-    grant usage on schema auth, public to anon, authenticated, service_role;
+    grant usage on schema auth, public, storage to anon, authenticated, service_role;
+    grant select, insert, update, delete on storage.objects to anon, authenticated, service_role;
     grant execute on function auth.uid() to anon, authenticated;
   `);
 
@@ -92,6 +107,12 @@ beforeAll(async () => {
   await db.exec(
     readFileSync(
       "supabase/migrations/202612170005_notebooks_url_constraint.sql",
+      "utf8",
+    ),
+  );
+  await db.exec(
+    readFileSync(
+      "supabase/migrations/202612180001_notebooks_pdf_upload.sql",
       "utf8",
     ),
   );
@@ -267,6 +288,47 @@ describe("Migration bảng notebooks và RLS", () => {
       [id],
     );
     expect(deleted.rows).toHaveLength(1);
+
+    // ADMIN can insert a PDF-only document (without notebook_url)
+    const pdfInserted = await asRole<{ id: string }>(
+      "authenticated",
+      adminId,
+      `insert into public.notebooks(title, description, file_path, file_name, category, created_by)
+       values ('Giáo trình PDF', 'Tài liệu PDF', '2026/doc-1.pdf', 'giao-trinh.pdf', 'Quy trình điều dưỡng', $1)
+       returning id`,
+      [adminId],
+    );
+    expect(pdfInserted.rows[0].id).toBeTruthy();
+
+    // Row with neither notebook_url nor file_path is rejected by CHECK constraint
+    await expect(
+      asRole(
+        "authenticated",
+        adminId,
+        `insert into public.notebooks(title, category, created_by)
+         values ('Thiếu nguồn', 'Chung', $1)`,
+        [adminId],
+      ),
+    ).rejects.toThrow();
+
+    // Storage bucket learning-documents exists with 20 MB PDF limit
+    const bucket = await db.query<{
+      id: string;
+      file_size_limit: string;
+      allowed_mime_types: string[];
+    }>(
+      "select id, file_size_limit::text, allowed_mime_types from storage.buckets where id = 'learning-documents'",
+    );
+    expect(bucket.rows[0].id).toBe("learning-documents");
+    expect(bucket.rows[0].file_size_limit).toBe("20971520");
+    expect(bucket.rows[0].allowed_mime_types).toEqual(["application/pdf"]);
+
+    await asRole(
+      "authenticated",
+      adminId,
+      "delete from public.notebooks where id = $1",
+      [pdfInserted.rows[0].id],
+    );
   });
 });
 
@@ -302,6 +364,18 @@ describe("Validation URL NotebookLM và chọn ảnh bìa tự động", () => {
       notebookUrlSchema.safeParse("https://example.com/notebook").success,
     ).toBe(false);
     expect(notebookCreateSchema.safeParse({ title: "" }).success).toBe(false);
+    expect(
+      notebookCreateSchema.safeParse({
+        title: "Giáo trình PDF",
+        file_path: "2026/sample.pdf",
+        file_name: "sample.pdf",
+      }).success,
+    ).toBe(true);
+    expect(
+      notebookCreateSchema.safeParse({
+        title: "Thiếu cả URL và PDF",
+      }).success,
+    ).toBe(false);
     expect(notebookUpdateSchema.safeParse({}).success).toBe(false);
   });
 
